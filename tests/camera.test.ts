@@ -6,7 +6,7 @@ import {
   calculateContainSize,
   calculatePinchZoom,
   calculateReducedSize,
-  calculateZoomCrop,
+  calculateViewfinderCrop,
   MAX_PHOTO_BYTES,
 } from "../src/camera";
 
@@ -38,13 +38,28 @@ describe("calculateReducedSize", () => {
   });
 });
 
-describe("calculateZoomCrop", () => {
-  it("centers a two-times crop", () => {
-    expect(calculateZoomCrop(4000, 3000, 2)).toEqual({
-      x: 1000,
-      y: 750,
-      width: 2000,
-      height: 1500,
+describe("calculateViewfinderCrop", () => {
+  it("maps an off-center portrait outline onto a landscape camera frame", () => {
+    const preview = { x: 0, y: 0, width: 400, height: 800 };
+    const outline = { x: 50, y: 180, width: 300, height: 400 };
+    expect(calculateViewfinderCrop(1600, 800, preview, outline)).toEqual({
+      x: 650, y: 180, width: 300, height: 400,
+    });
+  });
+
+  it("accounts for digital zoom already reflected in the preview bounds", () => {
+    const preview = { x: -200, y: -400, width: 800, height: 1600 };
+    const outline = { x: 50, y: 180, width: 300, height: 400 };
+    expect(calculateViewfinderCrop(1600, 800, preview, outline)).toEqual({
+      x: 725, y: 290, width: 150, height: 200,
+    });
+  });
+
+  it("accounts for vertical overflow in a landscape preview", () => {
+    const preview = { x: 10, y: 20, width: 800, height: 400 };
+    const outline = { x: 110, y: 70, width: 600, height: 250 };
+    expect(calculateViewfinderCrop(800, 1600, preview, outline)).toEqual({
+      x: 100, y: 650, width: 600, height: 250,
     });
   });
 });
