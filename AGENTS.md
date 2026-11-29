@@ -17,11 +17,7 @@
 
 ## GitHub Pages
 
-- Production Pages deployment is `.github/workflows/pages.yml`; it builds and deploys only `master` to the root production site.
-- Branch previews are `.github/workflows/preview.yml`; every branch push except `master` and `gh-pages` runs `npm ci`, tests, builds, and publishes to a unique `gh-pages` subdirectory without replacing the production site.
-- A preview URL has the form `https://<owner>.github.io/<repo>/<branch>-<run-number>/`. The workflow prints it and updates the open pull request's preview comment when one exists.
-
-## Codex commit workflow
-
-- Push every completed Codex commit to its branch so the branch-preview workflow can publish it.
-- After every verification, echo the branch preview URL in the format above so it can be opened for testing.
+- Production deploys from `master` through `.github/workflows/pages.yml`.
+- To publish a test build before merging, run **Publish branch preview** from `master` and enter the branch to build. The run summary links to the reusable preview URL. GitHub Pages may take a few minutes to serve the new build.
+- One-time setup: dedicate a separate Pages repository to previews and initialize its `gh-pages` branch. Configure that repository to deploy from the root of `gh-pages`. Use a `klb-roadside` repository under a different GitHub owner so Pages serves it at `https://<preview-owner>.github.io/klb-roadside/`, with its own browser origin.
+- In the source repository's Actions settings, set `PREVIEW_REPOSITORY` to the target `owner/repo`. Set `PREVIEW_PAGES_TOKEN` to a fine-grained personal access token with Contents read/write permission for the preview repository only. Treat the target as disposable: each successful publish replaces its tracked site files.

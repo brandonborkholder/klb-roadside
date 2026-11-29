@@ -1,109 +1,82 @@
 name: Publish branch preview
 
 on:
-  push:
-    branches-ignore:
-      - master
-      - gh-pages
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to build from this repository
+        required: true
+        type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
-  group: branch-preview-${{ github.ref }}
-  cancel-in-progress: true
+  group: roadside-preview
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
-      - name: Check out branch
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/heads/${{ inputs.branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roadside-preview
+          path: dist/
+          if-no-files-found: error
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Test
-        run: npm test
-
-      - name: Create preview path
-        id: preview
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate preview target
+        id: target
         env:
-          BRANCH_NAME: ${{ github.ref_name }}
-          REPOSITORY: ${{ github.event.repository.name }}
-          OWNER: ${{ github.repository_owner }}
-          RUN_NUMBER: ${{ github.run_number }}
+          TARGET: ${{ vars.PREVIEW_REPOSITORY }}
         run: |
-          branch_slug="$(printf '%s' "$BRANCH_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
-          preview_path="${branch_slug}-${RUN_NUMBER}"
-          preview_url="https://${OWNER}.github.io/${REPOSITORY}/${preview_path}/"
-          echo "path=${preview_path}" >> "$GITHUB_OUTPUT"
-          echo "url=${preview_url}" >> "$GITHUB_OUTPUT"
-
-      - name: Build
-        env:
-          VITE_BASE_PATH: /${{ github.event.repository.name }}/${{ steps.preview.outputs.path }}/
-        run: npm run build
-
-      - name: Publish preview without replacing the production site
-        uses: peaceiris/actions-gh-pages@v4
+          if [[ ! "$TARGET" =~ ^([A-Za-z0-9-]+)/klb-roadside$ ]] ||
+              [[ "${BASH_REMATCH[1],,}" == "${GITHUB_REPOSITORY_OWNER,,}" ]]; then
+            echo "::error::PREVIEW_REPOSITORY must be a klb-roadside repository under a different GitHub owner."
+            exit 1
+          fi
+          printf 'url=https://%s.github.io/klb-roadside/\n' "${BASH_REMATCH[1],,}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: gh-pages
-          publish_dir: ./dist
-          destination_dir: ${{ steps.preview.outputs.path }}
-          keep_files: true
-
-      - name: Report preview URL
-        env:
-          PREVIEW_URL: ${{ steps.preview.outputs.url }}
-        run: echo "Preview URL: ${PREVIEW_URL}"
-
-      - name: Comment preview URL on pull request
-        uses: actions/github-script@v7
-        env:
-          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+          repository: ${{ vars.PREVIEW_REPOSITORY }}
+          ref: gh-pages
+          token: ${{ secrets.PREVIEW_PAGES_TOKEN }}
+          path: preview-site
+      - uses: actions/download-artifact@v4
         with:
-          script: |
-            const { data: pullRequests } = await github.rest.pulls.list({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              head: `${context.repo.owner}:${context.ref.replace('refs/heads/', '')}`,
-              state: 'open',
-            });
-
-            if (pullRequests.length === 0) {
-              core.info(`No open pull request found. Preview URL: ${process.env.PREVIEW_URL}`);
-              return;
-            }
-
-            const body = `<!-- branch-preview -->\nBranch preview: ${process.env.PREVIEW_URL}`;
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pullRequests[0].number,
-            });
-            const existingComment = comments.find((comment) => comment.body?.includes('<!-- branch-preview -->'));
-
-            if (existingComment) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existingComment.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: pullRequests[0].number,
-                body,
-              });
-            }
+          name: roadside-preview
+          path: preview-build
+      - name: Publish preview
+        env:
+          PREVIEW_URL: ${{ steps.target.outputs.url }}
+          SOURCE_BRANCH: ${{ inputs.branch }}
+        run: |
+          cd preview-site
+          test -f ../preview-build/index.html
+          git rm -r --ignore-unmatch -- .
+          cp -a ../preview-build/. .
+          touch .nojekyll
+          git add -A
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                commit -m "Publish KLB Roadside preview"
+            git push origin HEAD:refs/heads/gh-pages
+          fi
+          printf 'Preview published from branch `%s`: <%s>\n' "$SOURCE_BRANCH" "$PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
