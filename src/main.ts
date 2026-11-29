@@ -225,7 +225,7 @@ function renderCapture(): void {
       ${appHeader("Capture sign", true)}
       <section id="camera-stage" class="camera-stage" aria-label="Camera">
         <video id="camera-preview" playsinline muted></video>
-        <div class="viewfinder" aria-hidden="true"><span></span></div>
+        <div id="viewfinder" class="viewfinder" aria-hidden="true"><span></span></div>
         <div class="camera-message" id="camera-message">Starting rear camera…</div>
         <div class="capture-hud"><div id="zoom-chip" class="hud-chip">Starting 2× zoom…</div><div id="location-chip" class="hud-chip">Checking location…</div></div>
         <div class="camera-actions">
@@ -323,7 +323,7 @@ async function activateCapture(): Promise<void> {
   shutter.addEventListener("click", async () => {
     shutter.disabled = true;
     try {
-      await storeCapturedPhoto(await captureVideoFrame(video, cameraSession?.digitalZoom ?? 1));
+      await storeCapturedPhoto(await captureVideoFrame(video, requireElement<HTMLElement>("viewfinder")));
     } catch (error) {
       cameraMessage.hidden = false;
       cameraMessage.textContent = error instanceof Error ? error.message : "Photo failed.";

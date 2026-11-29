@@ -36,22 +36,32 @@ export function calculateContainSize(
   };
 }
 
-export function calculateZoomCrop(
-  width: number,
-  height: number,
-  zoom = 1,
-): { x: number; y: number; width: number; height: number } {
-  if (width <= 0 || height <= 0 || zoom < 1) {
-    throw new CameraError("The camera returned an invalid zoom area.");
+type Rectangle = { x: number; y: number; width: number; height: number };
+
+export function calculateViewfinderCrop(
+  sourceWidth: number,
+  sourceHeight: number,
+  preview: Rectangle,
+  outline: Rectangle,
+): Rectangle {
+  if (sourceWidth <= 0 || sourceHeight <= 0 || preview.width <= 0 || preview.height <= 0) {
+    throw new CameraError("The camera returned an invalid preview size.");
   }
-  const cropWidth = width / zoom;
-  const cropHeight = height / zoom;
-  return {
-    x: (width - cropWidth) / 2,
-    y: (height - cropHeight) / 2,
-    width: cropWidth,
-    height: cropHeight,
-  };
+
+  // The measured preview already includes digital zoom. Centered object-fit: cover
+  // can extend the displayed image beyond that box along one axis.
+  const scale = Math.max(preview.width / sourceWidth, preview.height / sourceHeight);
+  const imageLeft = preview.x + (preview.width - sourceWidth * scale) / 2;
+  const imageTop = preview.y + (preview.height - sourceHeight * scale) / 2;
+  const left = Math.max(0, (outline.x - imageLeft) / scale);
+  const top = Math.max(0, (outline.y - imageTop) / scale);
+  const right = Math.min(sourceWidth, (outline.x + outline.width - imageLeft) / scale);
+  const bottom = Math.min(sourceHeight, (outline.y + outline.height - imageTop) / scale);
+
+  if (right <= left || bottom <= top) {
+    throw new CameraError("The capture outline is outside the camera preview.");
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 export function calculatePinchZoom(
@@ -88,11 +98,8 @@ function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 
 async function drawToJpeg(
   source: CanvasImageSource,
-  sourceWidth: number,
-  sourceHeight: number,
-  zoom = 1,
+  crop: Rectangle,
 ): Promise<Blob> {
-  const crop = calculateZoomCrop(sourceWidth, sourceHeight, zoom);
   let size = calculateContainSize(crop.width, crop.height);
   const canvas = document.createElement("canvas");
 
@@ -231,8 +238,14 @@ export async function startCamera(video: HTMLVideoElement): Promise<CameraSessio
   }
 }
 
-export function captureVideoFrame(video: HTMLVideoElement, digitalZoom = 1): Promise<Blob> {
-  return drawToJpeg(video, video.videoWidth, video.videoHeight, digitalZoom);
+export function captureVideoFrame(video: HTMLVideoElement, outline: HTMLElement): Promise<Blob> {
+  const crop = calculateViewfinderCrop(
+    video.videoWidth,
+    video.videoHeight,
+    video.getBoundingClientRect(),
+    outline.getBoundingClientRect(),
+  );
+  return drawToJpeg(video, crop);
 }
 
 export async function resizePhotoFile(file: File): Promise<Blob> {
@@ -242,7 +255,7 @@ export async function resizePhotoFile(file: File): Promise<Blob> {
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
     try {
-      return await drawToJpeg(bitmap, bitmap.width, bitmap.height);
+      return await drawToJpeg(bitmap, { x: 0, y: 0, width: bitmap.width, height: bitmap.height });
     } finally {
       bitmap.close();
     }
